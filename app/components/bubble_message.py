@@ -1,11 +1,14 @@
 import os.path
+import subprocess
+import platform
 
-from PIL import Image
 from PyQt5 import QtGui
 from PyQt5.QtCore import QSize, pyqtSignal, Qt, QThread
 from PyQt5.QtGui import QPainter, QFont, QColor, QPixmap, QPolygon, QFontMetrics
 from PyQt5.QtWidgets import QWidget, QLabel, QHBoxLayout, QSizePolicy, QVBoxLayout, QSpacerItem, \
-    QScrollArea, QScrollBar
+    QScrollArea
+
+from app.components.scroll_bar import ScrollBar
 
 
 class MessageType:
@@ -55,25 +58,35 @@ class TextMessage(QLabel):
 
 
 class Triangle(QLabel):
-    def __init__(self, Type, is_send=False, parent=None):
+    def __init__(self, Type, is_send=False, position=(0, 0), parent=None):
+        """
+
+        @param Type:
+        @param is_send:
+        @param position:(x,y)
+        @param parent:
+        """
         super().__init__(parent)
         self.Type = Type
         self.is_send = is_send
-        self.setFixedSize(6, 45)
+        self.position = position
 
     def paintEvent(self, a0: QtGui.QPaintEvent) -> None:
+
         super(Triangle, self).paintEvent(a0)
         if self.Type == MessageType.Text:
+            self.setFixedSize(6, 45)
             painter = QPainter(self)
             triangle = QPolygon()
+            x, y = self.position
             if self.is_send:
                 painter.setPen(QColor('#b2e281'))
                 painter.setBrush(QColor('#b2e281'))
-                triangle.setPoints(0, 20, 0, 34, 6, 27)
+                triangle.setPoints(0, 20+y, 0, 34+y, 6, 27+y)
             else:
                 painter.setPen(QColor('white'))
                 painter.setBrush(QColor('white'))
-                triangle.setPoints(0, 27, 6, 20, 6, 34)
+                triangle.setPoints(0, 27+y, 6, 20+y, 6, 34+y)
             painter.drawPolygon(triangle)
 
 
@@ -81,7 +94,7 @@ class Notice(QLabel):
     def __init__(self, text, type_=3, parent=None):
         super().__init__(text, parent)
         self.type_ = type_
-        self.setFont(QFont('微软雅黑', 12))
+        self.setFont(QFont('微软雅黑', 10))
         self.setWordWrap(True)
         self.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.setAlignment(Qt.AlignCenter)
@@ -98,6 +111,19 @@ class Avatar(QLabel):
         self.setFixedSize(QSize(45, 45))
 
 
+def open_image_viewer(file_path):
+    system_platform = platform.system()
+
+    if system_platform == "Darwin":  # macOS
+        subprocess.run(["open", file_path])
+    elif system_platform == "Windows":
+        subprocess.run(["start", " ", file_path], shell=True)
+    elif system_platform == "Linux":
+        subprocess.run(["xdg-open", file_path])
+    else:
+        print("Unsupported platform")
+
+
 class OpenImageThread(QThread):
     def __init__(self, image_path):
         super().__init__()
@@ -105,8 +131,7 @@ class OpenImageThread(QThread):
 
     def run(self) -> None:
         if os.path.exists(self.image_path):
-            image = Image.open(self.image_path)
-            image.show()
+            open_image_viewer(self.image_path)
 
 
 class ImageMessage(QLabel):
@@ -119,6 +144,10 @@ class ImageMessage(QLabel):
         self.image = QLabel(self)
         self.max_width = max_width
         self.max_height = max_height
+        # self.setFixedSize(self.max_width,self.max_height)
+        self.setMaximumWidth(self.max_width)
+        self.setMaximumHeight(self.max_height)
+        self.setCursor(Qt.PointingHandCursor)
         if isinstance(image, str):
             pixmap = QPixmap(image)
             self.image_path = image
@@ -127,8 +156,8 @@ class ImageMessage(QLabel):
         self.set_image(pixmap)
         if image_link:
             self.image_path = image_link
-        self.setMaximumWidth(self.max_width)
-        self.setMaximumHeight(self.max_height)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
         if is_send:
             self.setAlignment(Qt.AlignCenter | Qt.AlignRight)
         # self.setScaledContents(True)
@@ -139,7 +168,7 @@ class ImageMessage(QLabel):
         adjusted_height = min(pixmap.height(), self.max_height)
         self.setPixmap(pixmap.scaled(adjusted_width, adjusted_height, Qt.KeepAspectRatio))
         # 调整QLabel的大小以适应图片的宽高，但不超过最大宽高
-        self.setFixedSize(adjusted_width, adjusted_height)
+        # self.setFixedSize(adjusted_width, adjusted_height)
 
     def mousePressEvent(self, event):
         if event.buttons() == Qt.LeftButton:  # 左键按下
@@ -149,7 +178,7 @@ class ImageMessage(QLabel):
 
 
 class BubbleMessage(QWidget):
-    def __init__(self, str_content, avatar, Type, is_send=False, parent=None):
+    def __init__(self, str_content, avatar, Type, is_send=False, display_name=None, parent=None):
         super().__init__(parent)
         self.isSend = is_send
         # self.set
@@ -163,7 +192,7 @@ class BubbleMessage(QWidget):
         layout.setContentsMargins(0, 5, 5, 5)
         # self.resize(QSize(200, 50))
         self.avatar = Avatar(avatar)
-        triangle = Triangle(Type, is_send)
+        triangle = Triangle(Type, is_send, (0, 0))
         if Type == MessageType.Text:
             self.message = TextMessage(str_content, is_send)
             # self.message.setMaximumWidth(int(self.width() * 0.6))
@@ -171,17 +200,36 @@ class BubbleMessage(QWidget):
             self.message = ImageMessage(str_content, is_send)
         else:
             raise ValueError("未知的消息类型")
-
+        if display_name:
+            triangle = Triangle(Type, is_send, (0, 10))
+            label_name = QLabel(display_name, self)
+            label_name.setFont(QFont('微软雅黑', 10))
+            if is_send:
+                label_name.setAlignment(Qt.AlignRight)
+            vlayout = QVBoxLayout()
+            vlayout.setSpacing(0)
+            if is_send:
+                vlayout.addWidget(label_name, 0, Qt.AlignTop | Qt.AlignRight)
+                vlayout.addWidget(self.message, 0, Qt.AlignTop | Qt.AlignRight)
+            else:
+                vlayout.addWidget(label_name)
+                vlayout.addWidget(self.message)
         self.spacerItem = QSpacerItem(45 + 6, 45, QSizePolicy.Expanding, QSizePolicy.Minimum)
         if is_send:
             layout.addItem(self.spacerItem)
-            layout.addWidget(self.message, 1)
+            if display_name:
+                layout.addLayout(vlayout, 1)
+            else:
+                layout.addWidget(self.message, 1)
             layout.addWidget(triangle, 0, Qt.AlignTop | Qt.AlignLeft)
             layout.addWidget(self.avatar, 0, Qt.AlignTop | Qt.AlignLeft)
         else:
             layout.addWidget(self.avatar, 0, Qt.AlignTop | Qt.AlignRight)
             layout.addWidget(triangle, 0, Qt.AlignTop | Qt.AlignRight)
-            layout.addWidget(self.message, 1)
+            if display_name:
+                layout.addLayout(vlayout, 1)
+            else:
+                layout.addWidget(self.message, 1)
             layout.addItem(self.spacerItem)
         self.setLayout(layout)
 
@@ -204,53 +252,6 @@ class ScrollArea(QScrollArea):
         )
 
 
-class ScrollBar(QScrollBar):
-    def __init__(self):
-        super().__init__()
-        self.setStyleSheet(
-            '''
-          QScrollBar:vertical {
-              border-width: 0px;
-              border: none;
-              background:rgba(64, 65, 79, 0);
-              width:5px;
-              margin: 0px 0px 0px 0px;
-          }
-          QScrollBar::handle:vertical {
-              background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-              stop: 0 #DDDDDD, stop: 0.5 #DDDDDD, stop:1 #aaaaff);
-              min-height: 20px;
-              max-height: 20px;
-              margin: 0 0px 0 0px;
-              border-radius: 2px;
-          }
-          QScrollBar::add-line:vertical {
-              background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-              stop: 0 rgba(64, 65, 79, 0), stop: 0.5 rgba(64, 65, 79, 0),  stop:1 rgba(64, 65, 79, 0));
-              height: 0px;
-              border: none;
-              subcontrol-position: bottom;
-              subcontrol-origin: margin;
-          }
-          QScrollBar::sub-line:vertical {
-              background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-              stop: 0  rgba(64, 65, 79, 0), stop: 0.5 rgba(64, 65, 79, 0),  stop:1 rgba(64, 65, 79, 0));
-              height: 0 px;
-              border: none;
-              subcontrol-position: top;
-              subcontrol-origin: margin;
-          }
-          QScrollBar::sub-page:vertical {
-              background: rgba(64, 65, 79, 0);
-          }
-
-          QScrollBar::add-page:vertical {
-              background: rgba(64, 65, 79, 0);
-          }
-            '''
-        )
-
-
 class ChatWidget(QWidget):
     def __init__(self):
         super().__init__()
@@ -263,7 +264,6 @@ class ChatWidget(QWidget):
         self.scrollArea = ScrollArea(self)
         scrollBar = ScrollBar()
         self.scrollArea.setVerticalScrollBar(scrollBar)
-        # self.scrollArea.setGeometry(QRect(9, 9, 261, 211))
         # 生成滚动区域的内容部署层部件
         self.scrollAreaWidgetContents = ScrollAreaContent(self.scrollArea)
         self.scrollAreaWidgetContents.setMinimumSize(50, 100)
